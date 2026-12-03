@@ -1,6 +1,6 @@
 apiVersion: v2
 name: dataflowcore
-description: File-level DAG orchestration with free-threaded Python
+description: File-level DAG orchestration in Go
 type: application
-version: 0.9.0
-appVersion: 0.9.0
+version: 1.0.0
+appVersion: 1.0.0

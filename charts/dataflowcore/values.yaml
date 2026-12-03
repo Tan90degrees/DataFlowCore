@@ -1,6 +1,6 @@
 image:
   repository: ghcr.io/tan90degrees/dataflowcore
-  tag: "0.9.0"
+  tag: "1.0.0"
   pullPolicy: IfNotPresent
   digest: ""
 # Existing Secret key: database-url.
@@ -11,20 +11,16 @@ leaseSeconds: 30
 worker:
   replicas: 2
   pool: default
-  runtimeVersion: "0.9.0"
-  # auto: one slot without GIL; with GIL, one resident file process per CPU (up to 256).
+  runtimeVersion: "go-v1"
+  # auto: one concurrent file per configured CPU, up to 256.
   slots: auto
   cpu: 2
   memoryMB: 1024
   interval: 2
   stopGrace: 5
-  # auto: one CPU DAG branch per slot with GIL, otherwise up to eight.
-  runnerDagWorkers: auto
-  runnerMapWorkers: 4
-  runnerMaxTasks: 100
-  runnerIoWorkers: 16
-  runnerIoMapWorkers: 16
   ioConcurrency: 32
+  ocrConcurrency: 16
+  embeddingConcurrency: 4
   resourceAgingSeconds: 2
   resources:
     requests: {cpu: "2", memory: "1536Mi"}

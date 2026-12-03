@@ -2,13 +2,13 @@
   "name": "word-count",
   "input_path": "/dataflow/input.txt",
   "pool": "default",
-  "runtime_version": "0.6.0",
+  "runtime_version": "go-v1",
   "max_attempts": 3,
   "retry_delay": 2,
   "timeout": 300,
   "steps": [
-    {"id": "read", "callable": "dataflowcore.operators:read_text", "workload": "io", "resources": {"cpu": 0.1, "memory_mb": 64}},
-    {"id": "count", "callable": "dataflowcore.operators:word_count", "depends_on": ["read"], "workload": "cpu", "resources": {"cpu": 1, "memory_mb": 64}},
-    {"id": "write", "callable": "dataflowcore.operators:write_json", "depends_on": ["count"], "workload": "io", "resources": {"cpu": 0.1, "memory_mb": 32}}
+    {"id": "read", "callable": "builtin:read_text", "workload": "io", "resources": {"cpu": 0.1, "memory_mb": 64}},
+    {"id": "count", "callable": "builtin:word_count", "depends_on": ["read"], "workload": "cpu", "resources": {"cpu": 1, "memory_mb": 64}},
+    {"id": "write", "callable": "builtin:write_json", "depends_on": ["count"], "workload": "io", "resources": {"cpu": 0.1, "memory_mb": 32}}
   ]
 }

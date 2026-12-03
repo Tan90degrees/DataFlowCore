@@ -9,7 +9,8 @@
           "oneOf": [
             {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 256
             },
             {
               "type": "string",
@@ -29,50 +30,25 @@
           "minimum": 1,
           "maximum": 1048576
         },
-        "runnerDagWorkers": {
-          "oneOf": [
-            {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 256
-            },
-            {
-              "type": "string",
-              "enum": [
-                "auto"
-              ]
-            }
-          ]
-        },
-        "runnerMapWorkers": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 256
-        },
-        "runnerIoWorkers": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 256
-        },
-        "runnerIoMapWorkers": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 256
-        },
-        "runnerMaxTasks": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000000
-        },
         "ioConcurrency": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 4096
+          "maximum": 1024
         },
         "resourceAgingSeconds": {
           "type": "number",
           "minimum": 0,
           "maximum": 3600
+        },
+        "ocrConcurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "embeddingConcurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
         }
       }
     },

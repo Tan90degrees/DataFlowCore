@@ -51,30 +51,27 @@ spec:
             - "{{ .Values.worker.interval }}"
             - --stop-grace
             - "{{ .Values.worker.stopGrace }}"
-            - --runner-dag-workers
-            - {{ if eq (toString .Values.worker.runnerDagWorkers) "auto" }}"auto"{{ else }}"{{ .Values.worker.runnerDagWorkers | int64 }}"{{ end }}
-            - --runner-map-workers
-            - "{{ .Values.worker.runnerMapWorkers | int64 }}"
-            - --runner-max-tasks
-            - "{{ .Values.worker.runnerMaxTasks | int64 }}"
-            - --runner-io-workers
-            - "{{ dig "runnerIoWorkers" 16 .Values.worker | int64 }}"
-            - --runner-io-map-workers
-            - "{{ dig "runnerIoMapWorkers" 16 .Values.worker | int64 }}"
             - --io-concurrency
             - "{{ dig "ioConcurrency" 32 .Values.worker | int64 }}"
+            - --ocr-concurrency
+            - "{{ dig "ocrConcurrency" 16 .Values.worker | int64 }}"
+            - --embedding-concurrency
+            - "{{ dig "embeddingConcurrency" 4 .Values.worker | int64 }}"
+            - --health-addr
+            - "0.0.0.0:8082"
             - --resource-aging-seconds
             - "{{ dig "resourceAgingSeconds" 2 .Values.worker }}"
+          ports: [{name: health, containerPort: 8082}]
           startupProbe:
-            exec: {command: [dataflow, worker-health]}
+            httpGet: {path: /healthz, port: health}
             periodSeconds: 2
             failureThreshold: 60
           livenessProbe:
-            exec: {command: [dataflow, worker-health]}
+            httpGet: {path: /healthz, port: health}
             periodSeconds: 10
             timeoutSeconds: 3
           readinessProbe:
-            exec: {command: [dataflow, worker-health, --ready]}
+            httpGet: {path: /readyz, port: health}
             periodSeconds: 5
             timeoutSeconds: 3
           resources:
@@ -85,12 +82,9 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: data, mountPath: /dataflow}
-            - {name: work, mountPath: /work}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: "{{ .Values.existingDataClaim }}"}
-        - name: work
-          emptyDir: {sizeLimit: 2Gi}
         - name: tmp
           emptyDir: {sizeLimit: 1Gi}

@@ -18,13 +18,13 @@
   "steps": [
     {
       "id": "index",
-      "callable": "dataflowcore.examples.pdf_ingestion:index_pdf",
+      "callable": "document:stream_pdf",
       "workload": "cpu",
       "resources": {"cpu": 1, "memory_mb": 256}
     },
     {
       "id": "receipt",
-      "callable": "dataflowcore.examples.ingestion:receipt",
+      "callable": "document:receipt",
       "depends_on": ["index"],
       "workload": "io",
       "resources": {"cpu": 0.1, "memory_mb": 32}

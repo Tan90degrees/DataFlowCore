@@ -25,7 +25,8 @@ const waitReasons = {
 };
 const waitText = (reasons) => (reasons || []).map(reason => waitReasons[reason] || reason).join("、");
 let api = null,
-  version = "0.9.0",
+  version = "",
+  runtimeVersion = "go-v1",
   epoch = 0,
   refreshing = false,
   connected = false;
@@ -288,6 +289,7 @@ $("#connect-form").onsubmit = async (event) => {
     api = candidate;
     connected = true;
     version = overview.version;
+    runtimeVersion = overview.runtime_version || version || "go-v1";
     resetData();
     counts = overview.task_counts;
     admissionPaused = !!overview.paused;
@@ -937,18 +939,17 @@ function renderWorkers() {
               ["并发槽位", worker.slots],
               ["CPU / 内存容量", `${worker.cpu} / ${worker.memory_mb} MiB`],
               ["文件运行 / 空闲槽位", `${worker.active_tasks ?? "—"} / ${worker.free_slots ?? "—"}`],
-              ["采样 RSS（进程求和）", worker.runtime?.sampled_rss_mb == null ? "当前环境未提供" : `${worker.runtime.sampled_rss_mb.toFixed(1)} MiB`],
-              ["常驻执行进程", worker.runtime?.runner_processes ?? "—"],
-              ["Python / 执行模型", worker.runtime?.execution_model
-                ? `${worker.runtime.python_version} / ${worker.runtime.execution_model === "gil_process_slots" ? "有 GIL，文件进程并行" : "无 GIL，槽位内线程并行"}`
-                : "—"],
-              ["槽位选择", worker.runtime?.slots_auto == null ? "—" : worker.runtime.slots_auto ? "自动" : "部署指定"],
-              ["每槽位 CPU 分支并发", worker.runtime?.cpu_dag_workers_per_slot ?? "—"],
+              ["采样 RSS", worker.runtime?.sampled_rss_mb == null ? "当前环境未提供" : `${worker.runtime.sampled_rss_mb.toFixed(1)} MiB`],
+              ["运行时 / 执行模型", worker.runtime?.language === "go"
+                ? `${worker.runtime.version} / goroutine`
+                : worker.runtime?.execution_model
+                  ? `Python ${worker.runtime.python_version} / ${worker.runtime.execution_model === "gil_process_slots" ? "文件进程并行" : "槽位内线程并行"}`
+                  : "—"],
               ["快照年龄", seconds(worker.telemetry_age_seconds)],
               ["当前资源预留", worker.scheduler ? `CPU ${worker.scheduler.cpu} / ${worker.scheduler.memory_mb} MiB` : "当前无资源快照"],
               ["算子运行 / 等待", worker.scheduler ? `${worker.scheduler.active_operators} / ${worker.scheduler.waiting_operators}` : "—"],
               ["IO 运行 / 上限", worker.scheduler ? `${worker.scheduler.io_operators} / ${worker.scheduler.io_concurrency}` : "—"],
-              ["调度策略", worker.scheduler?.policy === "fair_backfill_with_aging" ? "资源回填 / 公平份额 / 老请求保护" : "—"],
+              ["调度策略", ["fair_backfill_with_aging", "backfill_with_aging"].includes(worker.scheduler?.policy) ? "资源回填与老请求保护" : "—"],
               ["最长资源等待", seconds(worker.scheduler?.oldest_wait_seconds)],
               ["等待瓶颈（可重复计数）", worker.scheduler?.waiting_by_reason
                 ? Object.entries(worker.scheduler.waiting_by_reason).filter(([, count]) => count > 0)
@@ -1600,7 +1601,7 @@ function renderDAG() {
             "当前编排内容将被示例替换。可先导出 JSON 保存。",
           )
         ) {
-          draft = template(version);
+          draft = template(runtimeVersion);
           resetUpload();
           selected = draft.steps[0].id;
           validation = "";

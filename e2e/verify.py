@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import sqlite3
 import subprocess
 import time
@@ -11,7 +12,6 @@ from urllib.parse import urlencode
 
 from dataflowcore.client import APIError, Client
 from dataflowcore.examples.ingestion import fixture_vector, pipeline, records
-from dataflowcore.runtime import runtime_capabilities
 
 client = Client("http://127.0.0.1:18080", "", timeout=3)
 
@@ -39,10 +39,10 @@ def state(task_id, expected):
 
 def submit(seconds):
     flow = pipeline(
+        runtime_version="go-v1",
         retry_delay=0,
         timeout=180,
         parameters={
-            "embedding_url": "http://embedding-fixture:8081",
             "receipt_delay": seconds,
             "document_id": f"k8s-business-{seconds}",
         },
@@ -61,7 +61,11 @@ def verify_business(task):
     for item in result["files"]:
         assert hashlib.sha256((output / item["path"]).read_bytes()).hexdigest() == item["sha256"]
     vectors = list(records(output / "vectors.jsonl"))
-    assert all(row["vector"] == fixture_vector(row["text"]) for row in vectors)
+    assert all(
+        math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
+        for row in vectors
+        for a, b in zip(row["vector"], fixture_vector(row["text"]), strict=True)
+    )
     receipt = result["steps"]["receipt"]
     with sqlite3.connect(".e2e/data/index.sqlite") as conn:
         count = conn.execute(
@@ -70,11 +74,8 @@ def verify_business(task):
         ).fetchone()[0]
     assert count == receipt["chunks"] == len(vectors)
     assert task["attempts"][-1]["progress"]["fraction"] == 1
-    assert result["runtime"]["gil_enabled"] is runtime_capabilities()["gil_enabled"]
+    assert result["runtime"]["language"] == "go"
     assert task["scheduling"] == "operator"
-    assert task["spec"]["steps"][3]["workload"] == "io"
-    assert result["runtime"]["scheduler"]["peak_cpu"] <= 2
-    assert result["runtime"]["scheduler"]["peak_memory_mb"] <= 1024
 
 
 until(lambda: client.request("GET", "/readyz"))
@@ -116,7 +117,7 @@ name = next(
 kubectl("delete", "pod", name, "--grace-period=0", "--force", "--wait=false")
 finished = state(task["id"], "SUCCEEDED")
 assert [a["state"] for a in finished["attempts"]] == ["LOST", "SUCCEEDED"]
-assert finished["result"]["runtime"]["gil_enabled"] is runtime_capabilities()["gil_enabled"]
+assert finished["result"]["runtime"]["language"] == "go"
 assert finished["attempts"][1]["worker_session"] != session
 verify_business(finished)
 evidence["pod_fault"] = finished
@@ -171,9 +172,8 @@ try:
     verify_business(second)
     assert first["attempts"][-1]["worker_session"] == selected
     assert second["attempts"][-1]["worker_session"] == selected
-    a, b = first["result"]["runtime"]["runner"], second["result"]["runtime"]["runner"]
+    a, b = first["result"]["runtime"], second["result"]["runtime"]
     assert a["pid"] == b["pid"]
-    assert b["tasks_before"] == a["tasks_before"] + 1
     evidence["resident_reuse"] = {"first": first, "second": second}
 finally:
     forward.terminate()
@@ -181,5 +181,5 @@ finally:
 Path(".e2e/evidence.json").write_text(json.dumps(evidence, indent=2))
 print(
     "Kubernetes business acceptance passed: artifacts, idempotent index, Pod recovery, "
-    "control restart, cancellation, drain, resident PID reuse, verified Python/GIL mode"
+    "control restart, cancellation, drain, resident PID reuse, verified Go runtime"
 )

@@ -28,7 +28,6 @@ kind create cluster --name dataflowcore --config .e2e/kind.yaml --wait 120s
 kind load docker-image dataflowcore:e2e dataflowcore-console:e2e --name dataflowcore
 kubectl apply -f e2e/infrastructure.yaml
 kubectl rollout status deployment/postgres --timeout=180s
-kubectl rollout status deployment/embedding-fixture --timeout=180s
 # Database credentials are fixture values for an isolated cluster.
 kubectl create secret generic dataflowcore-secrets \
   --from-literal=database-url=postgresql://dataflow:dataflow-test@postgres:5432/dataflow
