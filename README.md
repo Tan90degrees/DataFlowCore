@@ -168,6 +168,9 @@ def process(context, inputs):
 参考输入为 UTF-8 文本/Markdown；内置向量是可重复的测试模型，供验证编排使用。
 [性能报告](docs/performance.md)提供环境、原始 JSON、三轮对比和一键复现命令。
 
+[流式 PDF 入库](docs/streaming-pdf-ingestion.md)通过普通文件任务运行 PDF 渲染、OCR、
+切块和向量微批写入，支持页级预算、先完成的页先入库以及重试复用已提交的向量。
+
 SDK 的 `statuses(ids)` 每次最多查询100个任务，`wait_many(ids)` 自动分批并容忍
 暂时失联；`iter_tasks()` 遍历所有任务，默认返回摘要。`dataflow drain <session-id>`
 停止该会话领取新任务，已有文件继续执行，替换 Pod 后使用新会话接收任务。

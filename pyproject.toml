@@ -12,6 +12,7 @@ dependencies = []
 
 [project.optional-dependencies]
 postgres = ["psycopg>=3.3,<4", "psycopg_pool>=3.3,<4"]
+pdf = ["pypdfium2>=5.13,<6", "Pillow>=12,<14", "httpx>=0.28,<1"]
 dev = ["pytest>=9,<10", "ruff>=0.15,<0.17", "build>=1,<2"]
 
 [project.scripts]

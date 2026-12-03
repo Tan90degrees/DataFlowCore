@@ -1,6 +1,7 @@
 FROM ghcr.io/astral-sh/uv:0.12.23 AS uv
 FROM python:3.14.8-slim-bookworm
 ARG PYTHON_VERSION=3.14.8t
+ARG DATAFLOW_EXTRAS=postgres
 COPY --from=uv /uv /usr/local/bin/uv
 RUN apt-get update && apt-get install -y --no-install-recommends libpq5 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -17,7 +18,7 @@ WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 COPY constraints ./constraints
-RUN uv pip install --python /opt/venv/bin/python -c constraints/production.txt '.[postgres]' \
+RUN uv pip install --python /opt/venv/bin/python -c constraints/production.txt ".[${DATAFLOW_EXTRAS}]" \
     && /opt/venv/bin/python -c 'import psycopg, sysconfig; from dataflowcore.runtime import check_runtime; check_runtime(allow_gil=not sysconfig.get_config_var("Py_GIL_DISABLED"))' \
     && dataflow doctor \
     && mkdir -p /work /dataflow && chown -R 10001:10001 /work /dataflow

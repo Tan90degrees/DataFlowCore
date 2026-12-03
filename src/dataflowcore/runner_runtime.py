@@ -101,11 +101,23 @@ class RunnerRuntime:
                 self.resources[identity] = factory()
             return self.resources[identity]
 
+    def submit_item(self, invoke, args, workload, identity):
+        pool = self.io_blocks if workload == "io" else self.blocks
+        future = pool.submit(invoke, *args)
+        with self.lock:
+            self.step_maps.setdefault(identity, set()).add(future)
+
+        def finished(value):
+            with self.lock:
+                self.step_maps.get(identity, set()).discard(value)
+
+        future.add_done_callback(finished)
+        return future
+
     def map(self, invoke, items, workers, pending, workload="cpu", resources=None, identity=""):
         if getattr(self.local, "mapping", False):
             raise Invalid("nested context.map in a map worker is not supported")
         io = workload == "io"
-        pool = self.io_blocks if io else self.blocks
         limit = self.io_map_workers if io else self.map_workers
         if not io and resources is not None:
             limit = min(limit, max(1, math.ceil(resources["cpu"])))
@@ -123,16 +135,7 @@ class RunnerRuntime:
                 self.local.mapping = False
 
         def submit(item):
-            future = pool.submit(work, item)
-            with self.lock:
-                self.step_maps.setdefault(identity, set()).add(future)
-
-            def finished(value):
-                with self.lock:
-                    self.step_maps.get(identity, set()).discard(value)
-
-            future.add_done_callback(finished)
-            return future
+            return self.submit_item(work, (item,), workload, identity)
 
         try:
             for _ in range(window):

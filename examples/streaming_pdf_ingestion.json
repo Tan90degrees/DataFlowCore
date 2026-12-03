@@ -1,0 +1,33 @@
+{
+  "name": "streaming-pdf-ingestion",
+  "input_path": "/dataflow/data/input.pdf",
+  "parameters": {
+    "ocr_url": "http://ocr:8000/v1/chat/completions",
+    "ocr_model": "paddleocr-vl",
+    "ocr_profile": "paddleocr-vl-v1",
+    "embedding_url": "http://embedding:8000/v1/embeddings",
+    "embedding_model": "embedding",
+    "embedding_profile": "embedding-v1",
+    "page_buffer_mb": 128,
+    "inflight_pages": 6,
+    "ocr_workers": 4,
+    "batch_items": 16,
+    "batch_bytes": 131072,
+    "batch_wait_ms": 25
+  },
+  "steps": [
+    {
+      "id": "index",
+      "callable": "dataflowcore.examples.pdf_ingestion:index_pdf",
+      "workload": "cpu",
+      "resources": {"cpu": 1, "memory_mb": 256}
+    },
+    {
+      "id": "receipt",
+      "callable": "dataflowcore.examples.ingestion:receipt",
+      "depends_on": ["index"],
+      "workload": "io",
+      "resources": {"cpu": 0.1, "memory_mb": 32}
+    }
+  ]
+}

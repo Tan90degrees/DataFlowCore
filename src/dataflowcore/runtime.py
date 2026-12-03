@@ -182,6 +182,7 @@ class Context:
     _operator: str = ""
     workload: str = "cpu"
     resources: dict | None = None
+    input_sha256: str | None = None
 
     def check_cancelled(self):
         if self.cancelled.is_set():
@@ -207,6 +208,30 @@ class Context:
         if self._runtime is None:
             raise Invalid("context.resource requires a managed runner runtime")
         return self._runtime.resource(self._operator, key, factory)
+
+    def submit_item(self, fn, *args, workload):
+        """Submit bounded page/chunk work to an existing runner pool.
+
+        The operator owns admission and must drain its futures before returning.
+        Item functions must cooperate with cancellation and avoid waiting on this pool.
+        """
+        self.check_cancelled()
+        if self._runtime is None or workload not in ("cpu", "io"):
+            raise Invalid("submit_item requires a managed runner and a cpu or io workload")
+
+        def invoke(*values):
+            self.check_cancelled()
+            value = fn(*values)
+            self.check_cancelled()
+            return value
+
+        return self._runtime.submit_item(
+            invoke, args, workload, f"{self.attempt_id}:{self.step_id}"
+        )
+
+    @property
+    def io_item_workers(self):
+        return self._runtime.io_map_workers
 
     def map(self, fn, items, *, max_workers=4, max_pending=None):
         """Ordered streaming page/chunk parallelism, with bounded producer prefetch.
@@ -367,6 +392,7 @@ def run_dag(assignment, workspace, data_root, allow_gil=None, runtime=None):
             step["callable"],
             step.get("workload", "cpu"),
             step.get("resources"),
+            actual_hash,
         )
         context.check_cancelled()
         progress.update(sid, state="RUNNING")
@@ -385,7 +411,7 @@ def run_dag(assignment, workspace, data_root, allow_gil=None, runtime=None):
             if len(encoded) > 262144:
                 raise PermanentError("step result too large; return a file reference instead")
             if not runtime.maps_idle(f"{assignment['attempt_id']}:{sid}"):
-                raise PermanentError("operator left unfinished context.map work")
+                raise PermanentError("operator left unfinished context.map or submit_item work")
             progress.update(sid, state="SUCCEEDED")
             return value
         except Exception as exc:
@@ -473,7 +499,7 @@ def run_dag(assignment, workspace, data_root, allow_gil=None, runtime=None):
                 runtime.budget.release_many(runtime.owner, released)
             progress.update()
         if not runtime.idle():
-            raise PermanentError("operator left unfinished context.map work")
+            raise PermanentError("operator left unfinished context.map or submit_item work")
         if file_hash(source) != actual_hash:
             raise PermanentError("input file changed during execution")
         manifest = []

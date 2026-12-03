@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: sudo apt-get update && sudo apt-get install -y libpq5
-      - run: python -m pip install -c constraints/production.txt -e '.[postgres,dev]'
+      - run: python -m pip install -c constraints/production.txt -e '.[postgres,dev,pdf]'
       - run: ruff check . && ruff format --check .
       - run: dataflow doctor
       - run: python -c 'import psycopg; from dataflowcore.runtime import check_runtime; print(check_runtime())'
