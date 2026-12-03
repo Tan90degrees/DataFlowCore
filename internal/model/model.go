@@ -228,13 +228,30 @@ func (s Spec) Layers() ([][]string, error) {
 
 // UnderRoot resolves symlinks in every existing ancestor, including for new files.
 func UnderRoot(root, path string) (string, error) {
+	return underRoot(root, path, filepath.EvalSymlinks)
+}
+
+func underRoot(root, path string, evaluate func(string) (string, error)) (string, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
 	}
 	current := filepath.Clean(path)
 	suffix := []string{}
 	for {
-		resolved, err := filepath.EvalSymlinks(current)
+		resolved, err := evaluate(current)
+		if errors.Is(err, os.ErrNotExist) {
+			// An index or output directory can be published between the two
+			// system calls. Resolve the newly visible path before walking upward.
+			info, statErr := os.Lstat(current)
+			if statErr == nil {
+				resolved, err = evaluate(current)
+				if errors.Is(err, os.ErrNotExist) && info.Mode()&os.ModeSymlink != 0 {
+					return "", Invalid("dangling symlink in data path")
+				}
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return "", statErr
+			}
+		}
 		if err == nil {
 			for i := len(suffix) - 1; i >= 0; i-- {
 				resolved = filepath.Join(resolved, suffix[i])
@@ -247,10 +264,6 @@ func UnderRoot(root, path string) (string, error) {
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return "", err
-		}
-		// A dangling symlink is still an existing path and cannot be treated as a new component.
-		if _, statErr := os.Lstat(current); statErr == nil {
-			return "", Invalid("dangling symlink in data path")
 		}
 		parent := filepath.Dir(current)
 		if parent == current {

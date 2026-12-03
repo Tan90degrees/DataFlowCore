@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -19,12 +20,10 @@ type library struct {
 	size      func(uintptr, int32, *float64, *float64) int32
 	loadPage  func(uintptr, int32) uintptr
 	closePage func(uintptr)
-	bitmap    func(int32, int32, int32) uintptr
+	bitmap    func(int32, int32, int32, unsafe.Pointer, int32) uintptr
 	destroy   func(uintptr)
 	fill      func(uintptr, int32, int32, int32, int32, uint32) int32
 	render    func(uintptr, uintptr, int32, int32, int32, int32, int32, int32)
-	buffer    func(uintptr) unsafe.Pointer
-	stride    func(uintptr) int32
 }
 
 var mu sync.Mutex
@@ -76,9 +75,8 @@ func bind(path string) (*library, error) {
 		{"FPDF_InitLibrary", &init}, {"FPDF_LoadDocument", &lib.load}, {"FPDF_CloseDocument", &lib.close},
 		{"FPDF_GetPageCount", &lib.count}, {"FPDF_GetPageSizeByIndex", &lib.size},
 		{"FPDF_LoadPage", &lib.loadPage}, {"FPDF_ClosePage", &lib.closePage},
-		{"FPDFBitmap_Create", &lib.bitmap}, {"FPDFBitmap_Destroy", &lib.destroy},
+		{"FPDFBitmap_CreateEx", &lib.bitmap}, {"FPDFBitmap_Destroy", &lib.destroy},
 		{"FPDFBitmap_FillRect", &lib.fill}, {"FPDF_RenderPageBitmap", &lib.render},
-		{"FPDFBitmap_GetBuffer", &lib.buffer}, {"FPDFBitmap_GetStride", &lib.stride},
 	}
 	for _, s := range symbols {
 		pointer, err := purego.Dlsym(handle, s.name)
@@ -115,33 +113,34 @@ func (d *Document) Size(page, dpi, maxPixels int) (int, int, error) {
 	return int(width), int(height), nil
 }
 
-func (d *Document) Render(page, width, height int) (image.Image, error) {
+// Render draws the page directly into caller-owned pixels. The bitmap is
+// destroyed before the pinned backing storage can be released or reused.
+func (d *Document) Render(page int, result *image.RGBA) error {
 	mu.Lock()
 	defer mu.Unlock()
 	lib := d.lib
-	p := lib.loadPage(d.handle, int32(page))
-	if p == 0 {
-		return nil, fmt.Errorf("cannot load PDF page %d", page+1)
+	handle := lib.loadPage(d.handle, int32(page))
+	if handle == 0 {
+		return fmt.Errorf("cannot load PDF page %d", page+1)
 	}
-	defer lib.closePage(p)
-	w, h := int32(width), int32(height)
-	bitmap := lib.bitmap(w, h, 1)
+	defer lib.closePage(handle)
+	w, h := int32(result.Rect.Dx()), int32(result.Rect.Dy())
+	if w <= 0 || h <= 0 || result.Stride < int(w)*4 || len(result.Pix) < result.Stride*int(h) {
+		return fmt.Errorf("invalid bitmap buffer for PDF page %d", page+1)
+	}
+	var pin runtime.Pinner
+	pin.Pin(&result.Pix[0])
+	defer pin.Unpin()
+	const bgra = 4
+	bitmap := lib.bitmap(w, h, bgra, unsafe.Pointer(&result.Pix[0]), int32(result.Stride))
 	if bitmap == 0 {
-		return nil, fmt.Errorf("cannot allocate PDF page bitmap")
+		return fmt.Errorf("cannot create PDF page bitmap")
 	}
 	defer lib.destroy(bitmap)
-	lib.fill(bitmap, 0, 0, w, h, 0xffffffff)
+	if lib.fill(bitmap, 0, 0, w, h, 0xffffffff) == 0 {
+		return fmt.Errorf("cannot initialize PDF page bitmap")
+	}
 	const reverseByteOrder = 0x10
-	lib.render(bitmap, p, 0, 0, w, h, 0, reverseByteOrder)
-	ptr, stride := lib.buffer(bitmap), int(lib.stride(bitmap))
-	if ptr == nil || stride < width*4 {
-		return nil, fmt.Errorf("invalid bitmap returned by PDFium")
-	}
-	// The Go image remains valid after the native bitmap is destroyed.
-	result := image.NewRGBA(image.Rect(0, 0, width, height))
-	pixels := unsafe.Slice((*byte)(ptr), stride*height)
-	for y := 0; y < height; y++ {
-		copy(result.Pix[y*result.Stride:(y+1)*result.Stride], pixels[y*stride:y*stride+width*4])
-	}
-	return result, nil
+	lib.render(bitmap, handle, 0, 0, w, h, 0, reverseByteOrder)
+	return nil
 }

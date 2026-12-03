@@ -91,19 +91,8 @@ func (s *Store) Pulse(ctx context.Context, p Pulse) (out PulseResult, err error)
 			}
 			out.Renewals = append(out.Renewals, item)
 		}
-		for _, id := range p.Claims {
-			a, err := s.claim(q, w, p.Session, id, now)
-			item := ClaimResult{ID: id, Assignment: a}
-			if err != nil {
-				status := model.Status(err)
-				if status >= 500 {
-					return err
-				}
-				item.Status, item.Error = status, err.Error()
-			}
-			out.Claims = append(out.Claims, item)
-		}
-		return nil
+		out.Claims, err = s.claimBatch(q, w, p.Session, p.Claims, now)
+		return err
 	})
 	return
 }

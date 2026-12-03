@@ -58,5 +58,7 @@ go test -race ./...
 helm lint charts/dataflowcore
 ```
 
+同规格对照及复现命令见 [流式入库性能](docs/streaming-performance.md)。
+
 设置 `DATAFLOW_GO_TEST_POSTGRES` 后，进程级测试会在临时 schema 上验证真实
 PostgreSQL。Go 流式行为、跨页聚合和图谱业务边界见迁移及入库文档。

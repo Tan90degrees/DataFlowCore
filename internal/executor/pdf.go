@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
 	"math"
 	"net/url"
@@ -27,6 +28,7 @@ type pdfLimits struct {
 	dpi, pixels, window, ocr, chunk, overlap, items, bytes int
 	memory                                                 int64
 	wait                                                   time.Duration
+	compression                                            png.CompressionLevel
 }
 
 func pdfConfig(p model.Object) (pdfLimits, error) {
@@ -67,8 +69,25 @@ func pdfConfig(p model.Object) (pdfLimits, error) {
 	out.wait = time.Duration(w) * time.Millisecond
 	mem, err := intParameter(p, "page_buffer_mb", 128, 1, 4096)
 	out.memory = int64(mem) * mib
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	switch compression := p["png_compression"]; compression {
+	case nil, "fast":
+		out.compression = png.BestSpeed
+	case "standard":
+		out.compression = png.DefaultCompression
+	default:
+		return out, model.Invalid("png_compression must be fast or standard")
+	}
+	return out, nil
 }
+
+// Each file has one render goroutine and needs at most one encoder workspace.
+type encoderBuffer struct{ value *png.EncoderBuffer }
+
+func (b *encoderBuffer) Get() *png.EncoderBuffer      { return b.value }
+func (b *encoderBuffer) Put(value *png.EncoderBuffer) { b.value = value }
 
 type pageImage struct {
 	page int
@@ -167,8 +186,19 @@ func streamPDF(ctx context.Context, in Input, _ map[string]model.Object) (model.
 	recognized := make(chan recognizedPage)
 	batches := make(chan batch)
 	g, ctx := errgroup.WithContext(ctx)
+	started := time.Now()
+	var renderTime, encodeTime, writeTime time.Duration
+	var ocrTime atomic.Int64
 	g.Go(func() error {
 		defer close(images)
+		encoder := png.Encoder{CompressionLevel: lim.compression, BufferPool: &encoderBuffer{}}
+		var bitmap *image.RGBA
+		var reservedBitmapBytes int64
+		defer func() {
+			if reservedBitmapBytes > 0 {
+				budget.releaseBytes(reservedBitmapBytes)
+			}
+		}()
 		for page := 0; page < doc.Count; page++ {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -181,19 +211,33 @@ func streamPDF(ctx context.Context, in Input, _ map[string]model.Object) (model.
 			if cost > lim.memory {
 				return PermanentError(fmt.Sprintf("PDF page %d exceeds page_buffer_mb", page+1))
 			}
-			if err = budget.acquire(ctx, cost); err != nil {
+			size := image.Rect(0, 0, w, h)
+			if bitmap != nil && bitmap.Rect != size {
+				bitmap = nil
+				budget.releaseBytes(reservedBitmapBytes)
+				reservedBitmapBytes = 0
+			}
+			if err = budget.acquire(ctx, cost-reservedBitmapBytes); err != nil {
 				return err
 			}
-			bitmap, err := doc.Render(page, w, h)
-			if err != nil {
+			if bitmap == nil {
+				bitmap = image.NewRGBA(size)
+				reservedBitmapBytes = int64(len(bitmap.Pix))
+			}
+			stageStart := time.Now()
+			if err = doc.Render(page, bitmap); err != nil {
 				return PermanentError(err.Error())
 			}
+			renderTime += time.Since(stageStart)
+			stageStart = time.Now()
 			var content bytes.Buffer
-			if err = png.Encode(&content, bitmap); err != nil {
+			if err = encoder.Encode(&content, bitmap); err != nil {
 				return err
 			}
+			encodeTime += time.Since(stageStart)
+
 			select {
-			case images <- pageImage{page, content.Bytes(), cost}:
+			case images <- pageImage{page, content.Bytes(), cost - reservedBitmapBytes}:
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -206,7 +250,9 @@ func streamPDF(ctx context.Context, in Input, _ map[string]model.Object) (model.
 		g.Go(func() error {
 			defer ocr.Done()
 			for img := range images {
+				requestStart := time.Now()
 				text, err := infer.recognize(ctx, img.data)
+				ocrTime.Add(time.Since(requestStart).Nanoseconds())
 				if err != nil {
 					return err
 				}
@@ -231,13 +277,14 @@ func streamPDF(ctx context.Context, in Input, _ map[string]model.Object) (model.
 			in.Report(int(pages), doc.Count, "OCR pages split")
 		})
 	})
-	started := time.Now()
 	flushes := map[string]int{"items": 0, "bytes": 0, "timeout": 0, "eof": 0}
 	chunks, inserted := 0, 0
 	var first any
 	g.Go(func() error {
 		for b := range batches {
+			writeStart := time.Now()
 			n, err := index.write(ctx, b.items, infer.embeddings)
+			writeTime += time.Since(writeStart)
 			if err != nil {
 				return err
 			}
@@ -260,6 +307,7 @@ func streamPDF(ctx context.Context, in Input, _ map[string]model.Object) (model.
 	return model.Object{"document_id": document, "version": version, "input_sha256": in.SHA, "pages": doc.Count, "chunks": chunks, "stream": model.Object{
 		"pages_rendered": doc.Count, "pages_recognized": completed.Load(), "chunks_committed": chunks, "chunks_inserted": inserted,
 		"first_commit_seconds": first, "batch_flushes": flushes, "peak_inflight_pages": budget.peakPages.Load(), "peak_reserved_page_bytes": budget.peakBytes.Load(),
+		"stage_seconds":               model.Object{"render": renderTime.Seconds(), "png_encode": encodeTime.Seconds(), "ocr": float64(ocrTime.Load()) / 1e9, "embedding_and_write": writeTime.Seconds()},
 		"page_admission_wait_seconds": model.Object{"inflight_pages": float64(budget.waitPages.Load()) / 1e9, "page_bytes": float64(budget.waitBytes.Load()) / 1e9},
 	}}, nil
 }
